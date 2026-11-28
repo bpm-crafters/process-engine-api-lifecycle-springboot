@@ -27,9 +27,6 @@ class SpringProcessApplicationLifecycleDriver(
   @Volatile
   private var started = false
 
-  @Volatile
-  private var startupAttempted = false
-
   override fun start() {
   }
 
@@ -43,17 +40,25 @@ class SpringProcessApplicationLifecycleDriver(
       return
     }
 
-    startupAttempted = true
-    lifecycle.transitionTo(
-      ProcessApplicationPhase.RUNNING,
-      TaskSubscriptionRegistrationContext(taskSubscriptionApiProvider.getObject())
-    )
+    val registrationContext = TaskSubscriptionRegistrationContext(taskSubscriptionApiProvider.getObject())
+    try {
+      lifecycle.transitionTo(ProcessApplicationPhase.RUNNING, registrationContext)
+    } catch (startupFailure: Exception) {
+      try {
+        lifecycle.transitionTo(ProcessApplicationPhase.STOPPED)
+      } catch (rollbackFailure: Throwable) {
+        if (rollbackFailure !== startupFailure) {
+          startupFailure.addSuppressed(rollbackFailure)
+        }
+      }
+      throw startupFailure
+    }
     started = true
   }
 
   @Synchronized
   override fun stop() {
-    if (!started && !startupAttempted) {
+    if (!started) {
       return
     }
 
@@ -61,7 +66,6 @@ class SpringProcessApplicationLifecycleDriver(
       lifecycle.transitionTo(ProcessApplicationPhase.STOPPED)
     } finally {
       started = false
-      startupAttempted = false
     }
   }
 
