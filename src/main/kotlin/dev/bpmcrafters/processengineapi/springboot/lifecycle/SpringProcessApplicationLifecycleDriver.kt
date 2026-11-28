@@ -34,6 +34,8 @@ class SpringProcessApplicationLifecycleDriver(
     startLifecycle()
   }
 
+  override fun supportsAsyncExecution(): Boolean = false
+
   @Synchronized
   fun startLifecycle() {
     if (started) {

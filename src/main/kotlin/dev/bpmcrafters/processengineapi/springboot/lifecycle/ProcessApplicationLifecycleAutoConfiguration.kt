@@ -13,6 +13,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.annotation.Bean
+import org.springframework.context.event.EventListenerFactory
 import org.springframework.core.Ordered
 
 /**
@@ -22,6 +23,13 @@ import org.springframework.core.Ordered
  */
 @AutoConfiguration
 class ProcessApplicationLifecycleAutoConfiguration {
+
+  companion object {
+    @Bean
+    @JvmStatic
+    fun processApplicationLifecycleEventListenerFactory(): EventListenerFactory =
+      ProcessApplicationLifecycleEventListenerFactory()
+  }
 
   /**
    * Creates the portable lifecycle coordinator when an application has not supplied one.

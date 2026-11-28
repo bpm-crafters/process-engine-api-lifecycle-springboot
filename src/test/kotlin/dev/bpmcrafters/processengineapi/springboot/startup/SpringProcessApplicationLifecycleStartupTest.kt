@@ -4,6 +4,7 @@ import dev.bpmcrafters.processengineapi.lifecycle.ProcessApplicationLifecycle
 import dev.bpmcrafters.processengineapi.lifecycle.ProcessApplicationPhase
 import dev.bpmcrafters.processengineapi.springboot.lifecycle.ProcessApplicationLifecycleAutoConfiguration
 import dev.bpmcrafters.processengineapi.springboot.lifecycle.TaskSubscriptionRegistrationEvent
+import dev.bpmcrafters.processengineapi.springboot.lifecycle.TaskSubscriptionsRegisteredEvent
 import dev.bpmcrafters.processengineapi.task.TaskSubscriptionApi
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatExceptionOfType
@@ -17,9 +18,13 @@ import org.springframework.boot.WebApplicationType
 import org.springframework.boot.autoconfigure.AutoConfiguration
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration
 import org.springframework.boot.builder.SpringApplicationBuilder
+import org.springframework.boot.context.event.ApplicationStartedEvent
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.event.EventListener
+import org.springframework.context.event.SimpleApplicationEventMulticaster
+import org.springframework.context.support.AbstractApplicationContext.APPLICATION_EVENT_MULTICASTER_BEAN_NAME
+import java.util.ArrayDeque
 
 internal class SpringProcessApplicationLifecycleStartupTest {
 
@@ -33,6 +38,32 @@ internal class SpringProcessApplicationLifecycleStartupTest {
           .isEqualTo(ProcessApplicationPhase.RUNNING)
         assertThat(context.getBean(SubscriptionRegistrationRecorder::class.java).subscriptions)
           .containsExactly(context.getBean(TaskSubscriptionApi::class.java))
+      }
+  }
+
+  @Test
+  fun `runs lifecycle startup and phase listeners inline with an asynchronous multicaster`() {
+    val queuedTasks = ArrayDeque<Runnable>()
+
+    SpringApplicationBuilder(LateAdapterApplication::class.java)
+      .web(WebApplicationType.NONE)
+      .logStartupInfo(false)
+      .initializers({ context ->
+        val multicaster = SimpleApplicationEventMulticaster(context.beanFactory)
+        multicaster.setTaskExecutor { queuedTasks.addLast(it) }
+        context.beanFactory.registerSingleton(APPLICATION_EVENT_MULTICASTER_BEAN_NAME, multicaster)
+      })
+      .run().use { context ->
+        val recorder = context.getBean(SubscriptionRegistrationRecorder::class.java)
+        assertThat(context.getBean(ProcessApplicationLifecycle::class.java).getPhase())
+          .isEqualTo(ProcessApplicationPhase.RUNNING)
+        val subscriptions = context.getBean(TaskSubscriptionApi::class.java)
+        assertThat(recorder.subscriptions).containsExactly(subscriptions)
+        assertThat(recorder.subscriptionsAtEndOfRegistration).containsExactly(subscriptions)
+        assertThat(recorder.applicationStarted).isFalse()
+
+        generateSequence(queuedTasks::pollFirst).forEach(Runnable::run)
+        assertThat(recorder.applicationStarted).isTrue()
       }
   }
 
@@ -81,10 +112,24 @@ internal class SpringProcessApplicationLifecycleStartupTest {
   class SubscriptionRegistrationRecorder {
 
     val subscriptions = mutableListOf<TaskSubscriptionApi>()
+    var subscriptionsAtEndOfRegistration = emptyList<TaskSubscriptionApi>()
+      private set
+    var applicationStarted = false
+      private set
 
     @EventListener
     fun onRegistration(event: TaskSubscriptionRegistrationEvent) {
       subscriptions += event.getTaskSubscriptionApi()
+    }
+
+    @EventListener(TaskSubscriptionsRegisteredEvent::class)
+    fun onRegistrationComplete() {
+      subscriptionsAtEndOfRegistration = subscriptions.toList()
+    }
+
+    @EventListener(ApplicationStartedEvent::class)
+    fun onApplicationStarted() {
+      applicationStarted = true
     }
   }
 

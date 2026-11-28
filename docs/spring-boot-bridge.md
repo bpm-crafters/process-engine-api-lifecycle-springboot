@@ -63,7 +63,9 @@ class OrderTaskSubscriptions {
 }
 ```
 
-Application-event listeners run inside the lifecycle transition. A startup exception prevents that target phase from being reached and makes the lifecycle unusable. During shutdown, listener failures are collected after all shutdown phases have run. Keep listeners deterministic and avoid blocking work that belongs after `RUNNING`.
+The driver and `@EventListener` methods dedicated to lifecycle events run on the publishing thread with Spring's `SimpleApplicationEventMulticaster`, even when it has an executor. Use a separate listener method for lifecycle events if the same method also handles unrelated Spring events. If you implement `ApplicationListener` directly, return `false` from `supportsAsyncExecution()` to keep it on the publishing thread.
+
+Use a [lifecycle participant](#custom-lifecycle-participants-in-a-spring-application) when ordering must hold independently of Spring's event setup. This applies to custom multicasters that ignore `supportsAsyncExecution()`, `@Async` methods, and transaction-bound listeners. With Spring's default error handling, a synchronous startup listener exception prevents the target phase from being reached. Keep listeners deterministic and avoid blocking work that belongs after `RUNNING`.
 
 ## Generic lifecycle event listeners
 
