@@ -9,7 +9,6 @@ import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
 import org.springframework.boot.autoconfigure.AutoConfiguration
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationEventPublisher
@@ -32,10 +31,9 @@ class ProcessApplicationLifecycleAutoConfiguration {
   fun processApplicationLifecycle(): ProcessApplicationLifecycle = DefaultProcessApplicationLifecycle()
 
   /**
-   * Projects named lifecycle phases as Spring application events when task subscriptions are supported.
+   * Projects named lifecycle phases as Spring application events.
    */
   @Bean
-  @ConditionalOnBean(TaskSubscriptionApi::class)
   fun springProcessApplicationLifecycleEventPublisher(
     lifecycle: ProcessApplicationLifecycle,
     applicationEventPublisher: ApplicationEventPublisher
@@ -46,7 +44,6 @@ class ProcessApplicationLifecycleAutoConfiguration {
    * Drives lifecycle startup and shutdown when task subscriptions are supported.
    */
   @Bean
-  @ConditionalOnBean(TaskSubscriptionApi::class)
   fun springProcessApplicationLifecycleDriver(
     lifecycle: ProcessApplicationLifecycle,
     taskSubscriptionApiProvider: ObjectProvider<TaskSubscriptionApi>,
@@ -55,7 +52,7 @@ class ProcessApplicationLifecycleAutoConfiguration {
     SpringProcessApplicationLifecycleDriver(lifecycle, taskSubscriptionApiProvider)
 
   /**
-   * Checks the refreshed context even if the condition on the driver missed the subscription API.
+   * Verifies that the lifecycle is active before readiness when a subscription API is available.
    */
   @Bean
   fun processApplicationLifecycleStartupCheck(
@@ -74,8 +71,7 @@ class ProcessApplicationLifecycleAutoConfiguration {
       check(phase in ProcessApplicationPhase.RUNNING until ProcessApplicationPhase.STOPPING) {
         val phaseName = ProcessApplicationPhase.getName(phase)?.let { "$it ($phase)" } ?: "custom phase ($phase)"
         "Process application lifecycle must reach RUNNING before application readiness when a TaskSubscriptionApi is present. " +
-          "The current phase is $phaseName. Check that the lifecycle driver is active and that the adapter's " +
-          "auto-configuration runs before ProcessApplicationLifecycleAutoConfiguration."
+          "The current phase is $phaseName. Check that the lifecycle driver ran and that startup participants completed."
       }
     }
   }
