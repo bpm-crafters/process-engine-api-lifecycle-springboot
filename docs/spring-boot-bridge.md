@@ -8,7 +8,7 @@ The module registers `ProcessApplicationLifecycleAutoConfiguration` through Spri
 
 It creates a `DefaultProcessApplicationLifecycle` only when the application has not supplied its own `ProcessApplicationLifecycle` bean. Supplying a custom lifecycle bean is therefore the extension point for applications that need different coordination behavior.
 
-When a `TaskSubscriptionApi` bean is available, the bridge also configures:
+The bridge also configures:
 
 - `SpringProcessApplicationLifecycleEventPublisher`, which projects named lifecycle phases as synchronous Spring application events.
 - `SpringProcessApplicationLifecycleDriver`, which drives startup from `ApplicationStartedEvent` and shutdown through Spring's `SmartLifecycle` callback.
@@ -17,7 +17,8 @@ The driver uses `Int.MAX_VALUE - 1000` as its Spring `SmartLifecycle` phase. Thi
 
 ## Startup and shutdown
 
-At `ApplicationStartedEvent`, the driver obtains `TaskSubscriptionApi` and makes one lifecycle request:
+At `ApplicationStartedEvent`, after the context has refreshed, the driver looks up `TaskSubscriptionApi`. Adapter auto-configuration can run before or after the bridge.
+If a subscription API is available, the driver makes one lifecycle request. Applications without a subscription API continue startup without an automatic lifecycle transition.
 
 ```kotlin
 lifecycle.transitionTo(
@@ -28,16 +29,13 @@ lifecycle.transitionTo(
 
 The lifecycle expands that request into all missing named startup transitions in order. During context shutdown, the driver requests `STOPPED`, which transitions through `STOPPING` first. This lets the lifecycle collect shutdown failures while still invoking every shutdown participant. If a startup participant throws an exception, the driver requests `STOPPED` immediately so participants can release partially started resources. Spring Boot reports the original startup exception, with any rollback failure attached as a suppressed exception.
 
-The bridge does not create or require a task-subscription repository while the lifecycle is still `NOT_STARTED`. The `TaskSubscriptionApi` is obtained only when the startup transition crosses `SUBSCRIPTION_REGISTRATION`.
-
 ### Startup validation
 
 After `ApplicationStartedEvent` has been dispatched and before `ApplicationReadyEvent`, the bridge checks the lifecycle in an early `ApplicationRunner`.
 If the refreshed application context contains a `TaskSubscriptionApi`, the lifecycle must have reached `RUNNING` and must be below `STOPPING`.
 Spring Boot fails startup and reports the current phase when that requirement is violated. Applications without a `TaskSubscriptionApi` skip this check.
 
-If the error reports `NOT_STARTED`, check that the lifecycle driver is active and that the adapter's auto-configuration runs before
-`ProcessApplicationLifecycleAutoConfiguration`. The bridge's bean condition can skip the driver if the adapter declares the subscription API later.
+If the error reports `NOT_STARTED`, check that the lifecycle driver handled `ApplicationStartedEvent` and that startup participants completed.
 
 ## Spring events
 

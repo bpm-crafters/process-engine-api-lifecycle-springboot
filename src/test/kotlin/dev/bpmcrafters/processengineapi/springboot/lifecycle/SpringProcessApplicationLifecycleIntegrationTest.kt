@@ -40,7 +40,7 @@ internal class SpringProcessApplicationLifecycleIntegrationTest {
     })
     lifecycle.register(participant(ProcessApplicationPhase.STOPPED) { calls += "stopped" })
     val taskSubscriptionApiProvider = mock<ObjectProvider<TaskSubscriptionApi>>()
-    whenever(taskSubscriptionApiProvider.getObject()).thenReturn(TestTaskSubscriptionApi())
+    whenever(taskSubscriptionApiProvider.ifAvailable).thenReturn(TestTaskSubscriptionApi())
     val driver = SpringProcessApplicationLifecycleDriver(lifecycle, taskSubscriptionApiProvider)
 
     driver.startLifecycle()

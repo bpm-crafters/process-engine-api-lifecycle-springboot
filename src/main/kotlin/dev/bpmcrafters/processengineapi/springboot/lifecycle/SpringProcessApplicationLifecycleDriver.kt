@@ -40,7 +40,8 @@ class SpringProcessApplicationLifecycleDriver(
       return
     }
 
-    val registrationContext = TaskSubscriptionRegistrationContext(taskSubscriptionApiProvider.getObject())
+    val subscriptions = taskSubscriptionApiProvider.ifAvailable ?: return
+    val registrationContext = TaskSubscriptionRegistrationContext(subscriptions)
     try {
       lifecycle.transitionTo(ProcessApplicationPhase.RUNNING, registrationContext)
     } catch (startupFailure: Exception) {
