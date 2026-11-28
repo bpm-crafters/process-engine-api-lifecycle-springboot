@@ -9,7 +9,9 @@ import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.ApplicationArguments
 import org.springframework.boot.ApplicationRunner
 import org.springframework.boot.autoconfigure.AutoConfiguration
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+import org.springframework.boot.autoconfigure.condition.SearchStrategy
 import org.springframework.context.ApplicationContext
 import org.springframework.context.ApplicationEventPublisher
 import org.springframework.context.annotation.Bean
@@ -42,6 +44,7 @@ class ProcessApplicationLifecycleAutoConfiguration {
    * Projects named lifecycle phases as Spring application events.
    */
   @Bean
+  @ConditionalOnBean(value = [ProcessApplicationLifecycle::class], search = SearchStrategy.CURRENT)
   fun springProcessApplicationLifecycleEventPublisher(
     lifecycle: ProcessApplicationLifecycle,
     applicationEventPublisher: ApplicationEventPublisher
@@ -52,6 +55,7 @@ class ProcessApplicationLifecycleAutoConfiguration {
    * Drives lifecycle startup and shutdown when task subscriptions are supported.
    */
   @Bean
+  @ConditionalOnBean(value = [ProcessApplicationLifecycle::class], search = SearchStrategy.CURRENT)
   fun springProcessApplicationLifecycleDriver(
     lifecycle: ProcessApplicationLifecycle,
     taskSubscriptionApiProvider: ObjectProvider<TaskSubscriptionApi>,
@@ -63,6 +67,7 @@ class ProcessApplicationLifecycleAutoConfiguration {
    * Verifies that the lifecycle is active before readiness when a subscription API is available.
    */
   @Bean
+  @ConditionalOnBean(value = [ProcessApplicationLifecycle::class], search = SearchStrategy.CURRENT)
   fun processApplicationLifecycleStartupCheck(
     lifecycle: ProcessApplicationLifecycle,
     applicationContext: ApplicationContext

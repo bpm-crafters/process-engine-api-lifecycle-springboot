@@ -31,6 +31,34 @@ import java.util.concurrent.CompletableFuture
 internal class SpringProcessApplicationLifecycleIntegrationTest {
 
   @Test
+  fun `repeated startup is idempotent while running and rejected after shutdown`() {
+    SpringApplicationBuilder(TestApplication::class.java)
+      .web(WebApplicationType.NONE)
+      .logStartupInfo(false)
+      .run().use { context ->
+        val lifecycle = context.getBean<ProcessApplicationLifecycle>()
+        val driver = context.getBean<SpringProcessApplicationLifecycleDriver>()
+        val entries = context.getBean<PhaseRecorder>().entries
+        val startupEntries = entries.toList()
+
+        driver.startLifecycle()
+
+        assertThat(entries).containsExactlyElementsOf(startupEntries)
+        assertThat(driver.isRunning).isTrue()
+
+        context.stop()
+        val shutdownEntries = entries.toList()
+        context.start()
+        assertThatIllegalStateException().isThrownBy { driver.startLifecycle() }
+          .withMessageContaining("fresh lifecycle or application context")
+
+        assertThat(entries).containsExactlyElementsOf(shutdownEntries)
+        assertThat(lifecycle.getPhase()).isEqualTo(ProcessApplicationPhase.STOPPED)
+        assertThat(driver.isRunning).isFalse()
+      }
+  }
+
+  @Test
   fun `reaches stopped when a stopping participant fails`() {
     val lifecycle = DefaultProcessApplicationLifecycle()
     val calls = mutableListOf<String>()

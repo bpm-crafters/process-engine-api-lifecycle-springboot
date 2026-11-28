@@ -13,6 +13,8 @@ The bridge also configures:
 - `SpringProcessApplicationLifecycleEventPublisher`, which projects named lifecycle phases as synchronous Spring application events.
 - `SpringProcessApplicationLifecycleDriver`, which drives startup from `ApplicationStartedEvent` and shutdown through Spring's `SmartLifecycle` callback.
 
+In a context hierarchy, the context that defines the `ProcessApplicationLifecycle` owns its driver, event publisher, and startup validation. A child that inherits that lifecycle shares the parent's coordinator. The driver handles `ApplicationStartedEvent` from its own context only.
+
 The driver uses `Int.MAX_VALUE - 1000` as its Spring `SmartLifecycle` phase. This leaves room for application components that must stop before or after the bridge.
 
 ## Startup and shutdown
@@ -28,6 +30,8 @@ lifecycle.transitionTo(
 ```
 
 The lifecycle expands that request into all missing named startup transitions in order. During context shutdown, the driver requests `STOPPED`, which transitions through `STOPPING` first. This lets the lifecycle collect shutdown failures while still invoking every shutdown participant. If a startup participant throws an exception, the driver requests `STOPPED` immediately so participants can release partially started resources. Spring Boot reports the original startup exception, with any rollback failure attached as a suppressed exception.
+
+Calling `startLifecycle()` again while the lifecycle is running has no effect. Once shutdown has begun, the driver rejects further calls to `startLifecycle()`. Calling Spring's `context.start()` after `context.stop()` leaves the process lifecycle at `STOPPED`. Start a fresh Spring application context to get a new lifecycle.
 
 ### Startup validation
 

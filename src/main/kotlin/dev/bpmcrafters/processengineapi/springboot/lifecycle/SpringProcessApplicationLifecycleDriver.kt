@@ -6,6 +6,8 @@ import dev.bpmcrafters.processengineapi.lifecycle.TaskSubscriptionRegistrationCo
 import dev.bpmcrafters.processengineapi.task.TaskSubscriptionApi
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.context.event.ApplicationStartedEvent
+import org.springframework.context.ApplicationContext
+import org.springframework.context.ApplicationContextAware
 import org.springframework.context.ApplicationListener
 import org.springframework.context.SmartLifecycle
 
@@ -17,7 +19,7 @@ import org.springframework.context.SmartLifecycle
 class SpringProcessApplicationLifecycleDriver(
   private val lifecycle: ProcessApplicationLifecycle,
   private val taskSubscriptionApiProvider: ObjectProvider<TaskSubscriptionApi>
-) : ApplicationListener<ApplicationStartedEvent>, SmartLifecycle {
+) : ApplicationListener<ApplicationStartedEvent>, ApplicationContextAware, SmartLifecycle {
 
   companion object {
 
@@ -27,17 +29,28 @@ class SpringProcessApplicationLifecycleDriver(
   @Volatile
   private var started = false
 
+  private var owningContext: ApplicationContext? = null
+
+  override fun setApplicationContext(applicationContext: ApplicationContext) {
+    owningContext = applicationContext
+  }
+
   override fun start() {
   }
 
   override fun onApplicationEvent(event: ApplicationStartedEvent) {
-    startLifecycle()
+    if (event.applicationContext === owningContext) {
+      startLifecycle()
+    }
   }
 
   override fun supportsAsyncExecution(): Boolean = false
 
   @Synchronized
   fun startLifecycle() {
+    check(lifecycle.getPhase() < ProcessApplicationPhase.STOPPING) {
+      "The process application lifecycle has already entered shutdown. Start a fresh lifecycle or application context."
+    }
     if (started) {
       return
     }
