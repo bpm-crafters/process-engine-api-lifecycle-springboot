@@ -6,18 +6,20 @@ import dev.bpmcrafters.processengineapi.lifecycle.TaskSubscriptionRegistrationCo
 import dev.bpmcrafters.processengineapi.task.TaskSubscriptionApi
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.context.event.ApplicationStartedEvent
+import org.springframework.context.ApplicationContext
+import org.springframework.context.ApplicationContextAware
 import org.springframework.context.ApplicationListener
 import org.springframework.context.SmartLifecycle
 
 /**
  * Drives the portable lifecycle from Spring Boot startup and shutdown callbacks.
  *
- * @since 1.8.0
+ * @since 2026.11.1
  */
 class SpringProcessApplicationLifecycleDriver(
   private val lifecycle: ProcessApplicationLifecycle,
   private val taskSubscriptionApiProvider: ObjectProvider<TaskSubscriptionApi>
-) : ApplicationListener<ApplicationStartedEvent>, SmartLifecycle {
+) : ApplicationListener<ApplicationStartedEvent>, ApplicationContextAware, SmartLifecycle {
 
   companion object {
 
@@ -27,33 +29,52 @@ class SpringProcessApplicationLifecycleDriver(
   @Volatile
   private var started = false
 
-  @Volatile
-  private var startupAttempted = false
+  private var owningContext: ApplicationContext? = null
+
+  override fun setApplicationContext(applicationContext: ApplicationContext) {
+    owningContext = applicationContext
+  }
 
   override fun start() {
   }
 
   override fun onApplicationEvent(event: ApplicationStartedEvent) {
-    startLifecycle()
+    if (event.applicationContext === owningContext) {
+      startLifecycle()
+    }
   }
+
+  override fun supportsAsyncExecution(): Boolean = false
 
   @Synchronized
   fun startLifecycle() {
+    check(lifecycle.getPhase() < ProcessApplicationPhase.STOPPING) {
+      "The process application lifecycle has already entered shutdown. Start a fresh lifecycle or application context."
+    }
     if (started) {
       return
     }
 
-    startupAttempted = true
-    lifecycle.transitionTo(
-      ProcessApplicationPhase.RUNNING,
-      TaskSubscriptionRegistrationContext(taskSubscriptionApiProvider.getObject())
-    )
+    val subscriptions = taskSubscriptionApiProvider.ifAvailable ?: return
+    val registrationContext = TaskSubscriptionRegistrationContext(subscriptions)
+    try {
+      lifecycle.transitionTo(ProcessApplicationPhase.RUNNING, registrationContext)
+    } catch (startupFailure: Exception) {
+      try {
+        lifecycle.transitionTo(ProcessApplicationPhase.STOPPED)
+      } catch (rollbackFailure: Throwable) {
+        if (rollbackFailure !== startupFailure) {
+          startupFailure.addSuppressed(rollbackFailure)
+        }
+      }
+      throw startupFailure
+    }
     started = true
   }
 
   @Synchronized
   override fun stop() {
-    if (!started && !startupAttempted) {
+    if (!started) {
       return
     }
 
@@ -61,7 +82,6 @@ class SpringProcessApplicationLifecycleDriver(
       lifecycle.transitionTo(ProcessApplicationPhase.STOPPED)
     } finally {
       started = false
-      startupAttempted = false
     }
   }
 

@@ -14,7 +14,10 @@ import dev.bpmcrafters.processengineapi.task.TaskSubscriptionApi
 import dev.bpmcrafters.processengineapi.task.UnsubscribeFromTaskCmd
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatIllegalStateException
+import org.assertj.core.api.Assertions.catchThrowable
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.beans.factory.getBean
 import org.springframework.boot.WebApplicationType
@@ -28,6 +31,34 @@ import java.util.concurrent.CompletableFuture
 internal class SpringProcessApplicationLifecycleIntegrationTest {
 
   @Test
+  fun `repeated startup is idempotent while running and rejected after shutdown`() {
+    SpringApplicationBuilder(TestApplication::class.java)
+      .web(WebApplicationType.NONE)
+      .logStartupInfo(false)
+      .run().use { context ->
+        val lifecycle = context.getBean<ProcessApplicationLifecycle>()
+        val driver = context.getBean<SpringProcessApplicationLifecycleDriver>()
+        val entries = context.getBean<PhaseRecorder>().entries
+        val startupEntries = entries.toList()
+
+        driver.startLifecycle()
+
+        assertThat(entries).containsExactlyElementsOf(startupEntries)
+        assertThat(driver.isRunning).isTrue()
+
+        context.stop()
+        val shutdownEntries = entries.toList()
+        context.start()
+        assertThatIllegalStateException().isThrownBy { driver.startLifecycle() }
+          .withMessageContaining("fresh lifecycle or application context")
+
+        assertThat(entries).containsExactlyElementsOf(shutdownEntries)
+        assertThat(lifecycle.getPhase()).isEqualTo(ProcessApplicationPhase.STOPPED)
+        assertThat(driver.isRunning).isFalse()
+      }
+  }
+
+  @Test
   fun `reaches stopped when a stopping participant fails`() {
     val lifecycle = DefaultProcessApplicationLifecycle()
     val calls = mutableListOf<String>()
@@ -37,7 +68,7 @@ internal class SpringProcessApplicationLifecycleIntegrationTest {
     })
     lifecycle.register(participant(ProcessApplicationPhase.STOPPED) { calls += "stopped" })
     val taskSubscriptionApiProvider = mock<ObjectProvider<TaskSubscriptionApi>>()
-    whenever(taskSubscriptionApiProvider.getObject()).thenReturn(TestTaskSubscriptionApi())
+    whenever(taskSubscriptionApiProvider.ifAvailable).thenReturn(TestTaskSubscriptionApi())
     val driver = SpringProcessApplicationLifecycleDriver(lifecycle, taskSubscriptionApiProvider)
 
     driver.startLifecycle()
@@ -51,27 +82,42 @@ internal class SpringProcessApplicationLifecycleIntegrationTest {
     assertThat(lifecycle.getPhase()).isEqualTo(ProcessApplicationPhase.STOPPED)
   }
 
-  @Test
-  fun `rolls back lifecycle after startup failure`() {
+  @ParameterizedTest
+  @ValueSource(booleans = [false, true])
+  fun `rolls back when Spring Boot startup fails`(rollbackFails: Boolean) {
     val lifecycle = DefaultProcessApplicationLifecycle()
     val calls = mutableListOf<String>()
-    lifecycle.register(participant(ProcessApplicationPhase.INFRASTRUCTURE_READY) {
-      throw IllegalStateException("startup failed")
+    val startupFailure = IllegalStateException("startup failed")
+    val rollbackFailure = IllegalStateException("rollback failed")
+    lifecycle.register(participant(ProcessApplicationPhase.INFRASTRUCTURE_READY) { calls += "infrastructure" })
+    lifecycle.register(participant(ProcessApplicationPhase.SUBSCRIPTION_REGISTRATION) { throw startupFailure })
+    lifecycle.register(participant(ProcessApplicationPhase.STOPPING) { context ->
+      assertThat(context.getStartupFailure()).isSameAs(startupFailure)
+      calls += "stopping"
+      if (rollbackFails) throw rollbackFailure
     })
-    lifecycle.register(participant(ProcessApplicationPhase.STOPPING) { calls += "stopping" })
     lifecycle.register(participant(ProcessApplicationPhase.STOPPED) { calls += "stopped" })
-    val taskSubscriptionApiProvider = mock<ObjectProvider<TaskSubscriptionApi>>()
-    whenever(taskSubscriptionApiProvider.getObject()).thenReturn(TestTaskSubscriptionApi())
-    val driver = SpringProcessApplicationLifecycleDriver(lifecycle, taskSubscriptionApiProvider)
 
-    assertThatIllegalStateException().isThrownBy { driver.startLifecycle() }
-      .withMessage("startup failed")
+    val failure = catchThrowable {
+      SpringApplicationBuilder(TestApplication::class.java)
+        .web(WebApplicationType.NONE)
+        .logStartupInfo(false)
+        .initializers({ it.beanFactory.registerSingleton("processApplicationLifecycle", lifecycle) })
+        .run()
+        .close()
+    }
 
-    driver.stop()
-
-    assertThat(driver.isRunning).isFalse()
-    assertThat(calls).containsExactly("stopping", "stopped")
+    assertThat(failure).isSameAs(startupFailure)
+    assertThat(calls).containsExactly("infrastructure", "stopping", "stopped")
     assertThat(lifecycle.getPhase()).isEqualTo(ProcessApplicationPhase.STOPPED)
+    if (rollbackFails) {
+      assertThat(startupFailure.suppressed).singleElement().satisfies({ suppressed ->
+        assertThat(suppressed).hasMessage("One or more lifecycle participants failed during shutdown")
+        assertThat(suppressed.suppressed).containsExactly(rollbackFailure)
+      })
+    } else {
+      assertThat(startupFailure.suppressed).isEmpty()
+    }
   }
 
   @Test
