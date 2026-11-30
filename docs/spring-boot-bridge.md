@@ -1,6 +1,6 @@
 # Spring Boot lifecycle bridge
 
-`process-engine-api-lifecycle-spring-boot` integrates the portable [process application lifecycle](lifecycle.md) with Spring Boot.
+`process-engine-api-lifecycle-spring-boot` integrates the portable [process application lifecycle](../../process-engine-api/docs/lifecycle.md) with Spring Boot.
 
 ## Auto-configuration
 
